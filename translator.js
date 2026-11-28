@@ -48,7 +48,8 @@ SCREENS.translate=function(){const p=kid();p.saved=p.saved||[];p.history=p.histo
  src.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();run()}};
  $('#clr').onclick=()=>{src.value='';upd();last=null;$('#out').innerHTML='<p class="muted center">Your translation will pop up here ✨</p>';src.focus()};
  $('#lsrc').onclick=()=>{const t=src.value.trim();if(!t)return toast('Type or say a word first 😊');if(isBad(t))return toast(BLOCK_MSG,5000);say(t,from.value)};
- $('#mic').onclick=()=>{if(!SR)return toast('🎤 Voice typing isn\'t available in this browser. Try Chrome on Android, or type instead!',5000);
+ $('#mic').onclick=()=>{if(!S.settings.mic){askGrownUp('🎤 Voice typing is switched off. Ask a grown-up to turn it on in 👪 Parents. You can still type!');return}
+  if(!SR)return toast('🎤 Voice typing isn\'t available in this browser. Try Chrome on Android, or type instead!',5000);
   if(!navigator.onLine)return toast('🎤 Voice typing needs internet. You can still type!');
   if(rec){rec.abort();rec=null;$('#mic').classList.remove('on');return}
   rec=new SR();rec.lang=REGION[from.value]||REGION[from.value.split('-')[0]]||from.value;rec.interimResults=false;rec.maxAlternatives=1;$('#mic').classList.add('on');toast('🎤 Listening… say a word!');
@@ -64,20 +65,21 @@ SCREENS.translate=function(){const p=kid();p.saved=p.saved||[];p.history=p.histo
   const btn=$('#go');btn.disabled=true;btn.textContent='⏳ Translating…';
   let res=null,item=lookup(f,q);
   if(item&&item[t])res={text:item[t],src:'dict'};
-  else if(S.settings.online===false)res={err:'📗 Online translation is turned off by a grown-up. Try a simple word like "cat", "red" or "mother"!'};
+  else if(!S.settings.online)res={err:'📗 That one isn\'t in Lingo\'s kid dictionary yet. Try a simple word like "cat", "red" or "mother", or ask a grown-up to turn on online translation in 👪 Parents.',ask:true};
   else if(!navigator.onLine)res={err:'📶 No internet right now. Lingo can still translate simple words like "apple", "five" or "blue" from the kid dictionary!'};
   else{res=await online(q,f,t);if(!res)res={err:'😕 The translator is resting right now. Please try again in a moment, or try a simple word from the kid dictionary.'}}
   btn.disabled=false;btn.textContent='🌍 Translate';
-  if(res.err){show({err:res.err});return}
+  if(res.err){show({err:res.err,ask:res.ask});return}
   if(isBad(res.text)){show({blocked:true});return}
   item=item||lookup(t,res.text);
   last={o:q,t:res.text,from:f,to:t,e:item?item.e:'',src:res.src,when:Date.now()};
   p.history=[last,...p.history.filter(h=>!(h.o===q&&h.from===f&&h.to===t))].slice(0,12);
   const key=f+'|'+t+'|'+norm(q);let star=false;if(!p.words[key]){p.words[key]=1;star=true;bumpStreak(p)}const nb=checkBadges(p);save();window.ML.bar();
   show(last,star);if(star)toast('⭐ +1 star — new word!'+(nb.length?' New badge: '+nb[0].ic+' '+nb[0].t:''));say(res.text,t);lists()}
+ function askGrownUp(msg){show({err:msg,ask:true})}
  function show(r,star){const o=$('#out');
   if(r.blocked){o.innerHTML=`<p class="tmsg">${esc(BLOCK_MSG)}</p>`;return}
-  if(r.err){o.innerHTML=`<p class="tmsg">${esc(r.err)}</p>`;return}
+  if(r.err){o.innerHTML=`<p class="tmsg">${esc(r.err)}</p>${r.ask?'<button class="big soft" id="ask">👪 Grown-up: settings</button>':''}`;const a=$('#ask');if(a)a.onclick=()=>go('gate','parent');return}
   o.innerHTML=`${r.e?`<div class="tpic" aria-hidden="true">${r.e}</div>`:''}<div class="tword" lang="${r.to}" dir="${dirOf(r.to)}">${esc(r.t)}</div>
   <p class="muted center tsrc">${TL[r.from].flag} ${esc(r.o)} → ${TL[r.to].flag} · ${r.src==='dict'?'📗 Kid dictionary (works offline)':'🌐 Online ('+esc(r.src)+')'}</p>
   <div class="trow center"><button class="rbtn big2" id="lout" aria-label="Listen to translation">🔊<small>Listen</small></button><button class="rbtn" id="cpy" aria-label="Copy translation">📋<small>Copy</small></button><button class="rbtn star" id="learn" aria-label="Learn this word">⭐<small>Learn this word</small></button></div>`;

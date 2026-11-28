@@ -5,7 +5,9 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 const shuffle=a=>{a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 const AVATARS=['🦁','🐼','🐰','🦊','🐯','🐨','🐸','🦄','🐧','🐢'];
 let S=load();
-function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.profiles)return s}catch(e){}return{profiles:[],current:null,settings:{online:true,voiceSrc:'auto',voiceOnly:true,voice:true,sfx:false,rate:0.8,limit:0}}}
+/* Online translation and voice typing stay OFF until a parent gives consent on the consent screen (Families policy). */
+(function(){const st=S.settings||(S.settings={});delete st.voiceSrc;if(!st.consent||st.consent.v!==1){st.online=false;st.mic=false;st.consent=null}})();
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.profiles)return s}catch(e){}return{profiles:[],current:null,settings:{online:false,mic:false,consent:null,voiceOnly:true,voice:true,sfx:false,rate:0.8,limit:0}}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Could not save progress on this device.')}}
 const kid=()=>S.profiles.find(p=>p.id===S.current);
 function toast(msg,ms){const t=$('#toast');t.textContent=msg;t.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>t.hidden=true,ms||3500)}
@@ -18,7 +20,7 @@ let voices=[];const loadVoices=()=>{if('speechSynthesis' in window)voices=speech
 if('speechSynthesis' in window){loadVoices();speechSynthesis.onvoiceschanged=loadVoices}
 const findVoice=l=>voices.find(v=>v.lang.toLowerCase().replace('_','-').startsWith(l));
 let warned={};
-let curA=null,sayId=0;const AUDIO_CACHE='multilingua-audio-2';
+let curA=null,sayId=0;const AUDIO_CACHE='multilingua-audio-5';
 const nrm=t=>String(t).toLowerCase().normalize('NFKC').replace(/[\u064B-\u0652\u0670\u0640]/g,'').replace(/[.,!?؟،"'“”:;]/g,' ').replace(/\s+/g,' ').trim();
 function recKey(text,lang){const n=nrm(text);for(const p of PACKS)for(const it of p.items)if(it[lang]&&nrm(it[lang])===n)return p.id+'-'+it.id;return null}
 function stopAll(){if(curA){curA.onended=curA.onerror=null;try{curA.pause()}catch(e){}curA=null}if('speechSynthesis' in window)speechSynthesis.cancel();vload(false)}
@@ -28,13 +30,9 @@ function playUrl(url,{loading}={}){return new Promise((ok,no)=>{const a=new Audi
   const t=setTimeout(()=>{if(!started){a.onerror=null;a.pause();vload(false);no(new Error('timeout'))}},loading?9000:5000);
   a.onplaying=()=>{started=true;clearTimeout(t);vload(false)};a.onended=()=>{clearTimeout(t);ok()};a.onerror=()=>{clearTimeout(t);vload(false);no(a.error||new Error('audio'))};
   a.playbackRate=Math.max(.7,Math.min(1,(S.settings.rate||.8)+.15));a.src=url;a.play().catch(e=>{clearTimeout(t);vload(false);no(e)})})}
-function chunks(text,max){const out=[];let rest=text.replace(/\s+/g,' ').trim();
-  while(rest.length>max){let cut=-1;for(const re of[/[.!?؟।。]\s/g,/[,،;:]\s/g,/\s/g]){let m;re.lastIndex=0;while((m=re.exec(rest))&&m.index<max)cut=m.index+1;if(cut>0)break}
-   if(cut<=0)cut=max;out.push(rest.slice(0,cut).trim());rest=rest.slice(cut).trim()}if(rest)out.push(rest);return out}
-async function sayOnline(text,lang,id){const P=window.ONLINE_TTS;for(const c of chunks(text,P.max)){if(id!==sayId)return;await playUrl(P.url(c,lang),{loading:true})}}
 function sayDevice(text,lang){if(!('speechSynthesis' in window))return false;const v=findVoice(vcode(lang));if(!v)return false;
   const u=new SpeechSynthesisUtterance(text);u.lang=v.lang;u.voice=v;u.rate=S.settings.rate||0.8;speechSynthesis.speak(u);return true}
-/* Order: recorded file > device voice > online voice > owl message. voiceSrc: auto | device | online (online preferred over device) */
+/* Order: recorded file > device speech voice > friendly owl message. No online voice service is used. */
 /* ---------- Quran / dua protection: never computer-voiced ---------- */
 const qn=t=>String(t).normalize('NFKC').replace(/\ufeff/g,'').replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g,'').replace(/[ٱأإآ]/g,'ا').replace(/ى/g,'ي').replace(/[ۀة]/g,'ه').replace(/[ہھ]/g,'ه').replace(/[یے]/g,'ي').replace(/ک/g,'ك').replace(/[^\u0621-\u064A\s]/g,' ').replace(/\s+/g,' ').trim();
 let QSET=null,DUAQ=null;
@@ -45,23 +43,20 @@ function isQuranic(text){if(!/[\u0600-\u06FF]/.test(text||''))return false;qInde
 let qwarn=0;function qariNote(){if(Date.now()-qwarn<15000)return;qwarn=Date.now();toast('📖 Duas and Qur\'an should be heard from a qari. Please read it with a grown-up or teacher 💛',5000)}
 async function say(text,lang,key){
   if(!S.settings.voice||!text)return;stopAll();const id=++sayId;
-  const mode=S.settings.voiceSrc||'auto';
   key=key||recKey(text,lang);
   if(key&&window.RECORDED.includes(lang+'/'+key)){try{await playUrl('audio/'+lang+'/'+key+'.mp3');return}catch(e){}}
   if((key&&key.startsWith('duas-')&&lang==='ar')||isQuranic(text)){qariNote();return}
-  const canOnline=mode!=='device'&&navigator.onLine&&window.ONLINE_TTS;
-  if(mode==='online'&&canOnline){try{await sayOnline(text,lang,id);return}catch(e){}}
+  if(id!==sayId)return;
   if(sayDevice(text,lang))return;
-  if(mode==='auto'&&canOnline){try{await sayOnline(text,lang,id);return}catch(e){}}
   fallback(lang)}
 function precacheLang(lang){try{if(!('caches' in window)||!navigator.onLine||(navigator.connection&&navigator.connection.saveData))return;
-  const flag='multilingua.audio4.'+lang;if(localStorage.getItem(flag))return;
+  const flag='multilingua.audio5.'+lang;if(localStorage.getItem(flag))return;
   const urls=window.RECORDED.filter(k=>k.startsWith(lang+'/')).map(k=>'audio/'+k+'.mp3');
   (window.requestIdleCallback||setTimeout)(()=>caches.open(AUDIO_CACHE).then(c=>c.addAll(urls)).then(()=>localStorage.setItem(flag,'1')).catch(()=>{}),3000)}catch(e){}}
 const vcode=l=>((LANGS[l]&&LANGS[l].voice)||l).toLowerCase().split('-')[0];
 const lname=l=>(LANGS[l]&&LANGS[l].name)||((window.TLANGS||[]).find(x=>x[0]===l)||[0,l])[1];
 function fallback(lang){if(warned[lang]&&Date.now()-warned[lang]<20000)return;warned[lang]=Date.now();
-  toast('🦉 This device has no '+lname(lang)+' voice yet. Read the word together with a grown-up! 💛',5000)}
+  toast(('speechSynthesis' in window?'🦉 This phone doesn\'t have a '+lname(lang)+' voice yet.':'🦉 This phone can\'t speak words out loud.')+' Read it together with a grown-up! 💛',5000)}
 let actx;function sfx(ok){if(!S.settings.sfx||S.settings.voiceOnly)return;try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=ok?880:220;g.gain.value=.08;o.connect(g);g.connect(actx.destination);o.start();o.stop(actx.currentTime+.15)}catch(e){}}
 function confetti(){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;const c=document.createElement('div');c.className='confetti';c.setAttribute('aria-hidden','true');c.innerHTML=Array.from({length:24},()=>`<i style="left:${Math.random()*100}%;animation-delay:${Math.random()*.6}s">${['⭐','🌟','✨','💜','🎈'][Math.floor(Math.random()*5)]}</i>`).join('');document.body.appendChild(c);setTimeout(()=>c.remove(),2400)}
 
@@ -89,15 +84,15 @@ function liveStreak(p){const y=new Date(Date.now()-864e5).toISOString().slice(0,
 
 /* ---------- Screen time ---------- */
 setInterval(()=>{const p=kid();if(!p||document.hidden)return;const d=today();if(!p.time||p.time.d!==d)p.time={d,s:0};p.time.s+=15;save();
- if(overLimit(p)&&!['parent','gate','break','profiles'].includes(cur))go('break')},15000);
+ if(overLimit(p)&&!['parent','gate','break','profiles','consent'].includes(cur))go('break')},15000);
 const overLimit=p=>S.settings.limit>0&&p.time&&p.time.d===today()&&p.time.s>=S.settings.limit*60&&!(p.unlock===today());
 
 /* ---------- Router ---------- */
 let cur='';
 function go(screen,arg){cur=screen;stopAll();const p=kid();
- if(!p&&!['profiles','newkid','gate','parent'].includes(screen)){screen='profiles';cur=screen}
- if(p&&overLimit(p)&&!['parent','gate','profiles','break','unlock','newkid'].includes(screen)){screen='break';cur=screen}
- const chrome=!!p&&!['lesson','profiles','newkid','gate','break'].includes(screen);
+ if(!p&&!['profiles','newkid','gate','parent','consent'].includes(screen)){screen='profiles';cur=screen}
+ if(p&&overLimit(p)&&!['parent','gate','profiles','break','unlock','newkid','consent'].includes(screen)){screen='break';cur=screen}
+ const chrome=!!p&&!['lesson','profiles','newkid','gate','break','consent','parent'].includes(screen);
  $('#topbar').hidden=!chrome;$('#tabs').hidden=!chrome;if(chrome){bar();tabs(screen)}
  (SCREENS[screen]||SCREENS.home)(arg);app.focus({preventScroll:true});window.scrollTo(0,0)}
 function bar(){const p=kid();$('#topbar').innerHTML=`<button class="who" id="switchKid" aria-label="Switch child"><span class="av">${p.avatar}</span><span>${esc(p.name)}</span></button><span class="pill fire" title="Day streak">🔥 ${liveStreak(p)}</span><span class="pill" title="Stars">⭐ ${totalStars(p)}</span>`;$('#switchKid').onclick=()=>go('profiles')}
@@ -149,18 +144,35 @@ parent(){const st=S.settings;
  <label class="row">Gentle tap sounds<input type="checkbox" class="switch" id="fx" ${st.sfx?'checked':''} ${st.voiceOnly?'disabled':''}></label>
  <label class="row">Speaking speed<select id="rt">${[[.6,'Slow'],[.8,'Normal'],[1,'Fast']].map(([v,l])=>`<option value="${v}" ${st.rate==v?'selected':''}>${l}</option>`).join('')}</select></label>
  <button class="big soft" id="test">🔊 Test voices</button><p class="muted" id="vinfo"></p></div>
- <div class="card"><h2>Voice</h2><label class="row">Voice source<select id="vsrc"><option value="auto" ${(st.voiceSrc||'auto')==='auto'?'selected':''}>Auto</option><option value="device" ${st.voiceSrc==='device'?'selected':''}>Device only</option><option value="online" ${st.voiceSrc==='online'?'selected':''}>Online allowed</option></select></label><p class="muted">Lesson words, duas and letters always use the built-in recordings. For other text — Auto: phone voice, then online voice if the phone has none. Device only: never sends text to a voice service. Online allowed: online voice first (sends the text to ${esc(window.ONLINE_TTS.name)}).</p></div>
- <div class="card"><h2>Translator</h2><label class="row">Online translation (off = built-in kid dictionary only)<input type="checkbox" class="switch" id="onl" ${st.online!==false?'checked':''}></label><p class="muted">Rude words are always blocked in both directions. Typed text is sent to MyMemory (or Lingva as backup) only when online translation is on.</p></div>
+ <div class="card"><h2>Voice</h2><p class="muted">Lesson words, duas and letters play the built-in recordings. Other words use only this phone's own speech voice, so spoken text never leaves the device. Duas and Qur'an are never read by a computer voice.</p></div>
+ <div class="card"><h2>🌐 Online features</h2><p class="muted">Both are off until you allow them. ${st.consent?'You gave consent on '+esc(st.consent.at)+'.':'Not allowed yet.'}</p>
+ <label class="row">Online translation (off = built-in kid dictionary only)<input type="checkbox" class="switch" id="onl" ${st.online?'checked':''}></label>
+ <label class="row">Voice typing (microphone)<input type="checkbox" class="switch" id="mic" ${st.mic?'checked':''}></label>
+ <p class="muted">Rude words are always blocked in both directions.</p><button class="big soft" id="cons">ℹ️ What is sent, and to whom?</button></div>
  <div class="card"><h2>Screen time</h2><label class="row">Daily limit per child<select id="lim">${[0,10,15,20,30,45,60].map(v=>`<option value="${v}" ${st.limit==v?'selected':''}>${v?v+' minutes':'No limit'}</option>`).join('')}</select></label></div>
  <div class="card"><h2>Children</h2>${S.profiles.map(p=>`<div class="row"><span>${p.avatar} ${esc(p.name)}</span><span><select data-lang="${p.id}" aria-label="Language for ${esc(p.name)}">${Object.keys(LANGS).map(l=>`<option value="${l}" ${p.lang===l?'selected':''}>${LANGS[l].name}</option>`).join('')}</select> <button class="back" data-del="${p.id}" aria-label="Remove ${esc(p.name)}">🗑️</button></span></div>`).join('')}</div>
- <div class="card"><h2>About</h2><p>No ads. No tracking. No accounts. Progress stays on this device only. Works offline after the first visit.</p><p class="muted">Duas follow common Sunnah wording; please review them with your child. Recorded native audio can be added in <code>audio/</code>.</p></div>`;
+ <div class="card"><h2>About</h2><p>No ads. No tracking. No accounts. Progress stays on this device only. Works offline after the first visit.</p><p class="muted">Duas follow common Sunnah wording; please review them with your child.</p>
+ <p><a href="privacy.html">Privacy policy</a> · <a href="mailto:ad33ls@gmail.com">Contact: ad33ls@gmail.com</a></p></div>`;
  $('#bk').onclick=()=>go(kid()?'translate':'profiles');$('#addk').onclick=()=>go('newkid');
  const set=(k,v)=>{st[k]=v;save()};
  $('#vo').onchange=e=>{set('voiceOnly',e.target.checked);$('#fx').disabled=e.target.checked};$('#vc').onchange=e=>set('voice',e.target.checked);$('#fx').onchange=e=>set('sfx',e.target.checked);
- $('#vsrc').onchange=e=>set('voiceSrc',e.target.value);$('#onl').onchange=e=>set('online',e.target.checked);$('#rt').onchange=e=>set('rate',+e.target.value);$('#lim').onchange=e=>set('limit',+e.target.value);
+ $('#onl').onchange=e=>{if(e.target.checked&&!st.consent){e.target.checked=false;go('consent','online');return}set('online',e.target.checked)};$('#mic').onchange=e=>{if(e.target.checked&&!st.consent){e.target.checked=false;go('consent','mic');return}set('mic',e.target.checked)};$('#cons').onclick=()=>go('consent');$('#rt').onchange=e=>set('rate',+e.target.value);$('#lim').onchange=e=>set('limit',+e.target.value);
  $('#test').onclick=()=>{loadVoices();$('#vinfo').textContent=Object.keys(LANGS).map(l=>LANGS[l].name+': '+(findVoice(LANGS[l].voice)?'✅':'❌ not installed')).join(' · ');say('Hello','en')};
  app.querySelectorAll('[data-lang]').forEach(s=>s.onchange=()=>{S.profiles.find(p=>p.id===s.dataset.lang).lang=s.value;save()});
  app.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('Remove this child and their progress?')){S.profiles=S.profiles.filter(p=>p.id!==b.dataset.del);if(S.current===b.dataset.del)S.current=null;save();go('parent')}})},
+consent(pre){const st=S.settings,on=pre==='online'||(!pre&&st.online),mc=pre==='mic'||(!pre&&st.mic);
+ app.innerHTML=`<button class="back" id="bk">← Back</button><h1>🌐 Online features: parent consent</h1>
+ <div class="card"><p>Multilingua works offline with its built-in kid dictionary. These two optional features use outside services. Both stay <b>off</b> until you turn them on here, and you can turn them off any time in 👪 Parents.</p></div>
+ <div class="card"><h2>🌐 Online translation</h2><p>If a word or sentence is not in the built-in kid dictionary, the text your child types (up to 200 characters) and the two language codes are sent over an encrypted (HTTPS) connection to the <b>MyMemory</b> translation service (translated.net). If MyMemory does not answer, the same text is sent to a public <b>Lingva Translate</b> server (lingva.lunar.icu, translate.plausibility.cloud or lingva.ml), which gets the translation from Google Translate.</p>
+ <p>No name, account, profile or device ID is sent. Like any website, these services can see your internet (IP) address. We (the app makers) never receive or store the text. Please help your child avoid typing names, addresses or other personal details.</p>
+ <label class="row">Allow online translation<input type="checkbox" class="switch" id="c1" ${on?'checked':''}></label></div>
+ <div class="card"><h2>🎤 Voice typing</h2><p>When your child taps 🎤 Speak, the microphone listens only until they stop talking. The speech is turned into text by this <b>device's or browser's speech recognition service</b> (on most Android phones this is Google's speech service, which may process the audio on its servers). Multilingua never records, saves or receives the audio. The text is then translated like typed text.</p>
+ <label class="row">Allow voice typing<input type="checkbox" class="switch" id="c2" ${mc?'checked':''}></label></div>
+ <p class="muted">Read the full <a href="privacy.html">privacy policy</a>.</p>
+ <button class="big green" id="ok">✅ I am the parent or guardian. Save</button><button class="big soft" id="no">Keep both off</button>`;
+ $('#bk').onclick=()=>go('parent');
+ $('#ok').onclick=()=>{const a=$('#c1').checked,b=$('#c2').checked;st.online=a;st.mic=b;st.consent=(a||b)?{v:1,at:today()}:null;save();toast(a||b?'Saved. Thank you!':'Online features are off.');go('parent')};
+ $('#no').onclick=()=>{st.online=false;st.mic=false;st.consent=null;save();toast('Online features are off.');go('parent')}},
 break(){app.innerHTML=`<div class="center">${MASCOT('bounce')}<h1>Time for a break! 🌳</h1><p>Great learning today. Let's play outside, read a book, or help at home. See you tomorrow!</p><button class="big soft" id="pg">👪 Grown-up: extend time</button><button class="big soft" id="sw">Switch child</button></div>`;
  app.querySelector('svg').style.width='150px';$('#pg').onclick=()=>go('gate','unlock');$('#sw').onclick=()=>go('profiles')},
 unlock(){const p=kid();if(p){p.unlock=today();save()}toast('Extra time unlocked for today.');go('translate')}
